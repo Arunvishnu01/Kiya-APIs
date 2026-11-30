@@ -1,13 +1,64 @@
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.database import get_db
 from app.api.dependencies import get_current_user
-from app.models.user import User
+from app.models.user import User, UserDeviceToken
 from app.models.notification import Notification
 
 router = APIRouter()
+
+
+class DeviceTokenRequest(BaseModel):
+    fcm_token: str = Field(min_length=20, max_length=4096)
+    device_platform: str = Field(pattern="^(ANDROID|IOS)$")
+
+
+@router.post("/notifications/device-token")
+async def register_device_token(
+    payload: DeviceTokenRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(UserDeviceToken).where(
+        UserDeviceToken.fcm_token == payload.fcm_token
+    ))
+    device = result.scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    if device is None:
+        device = UserDeviceToken(
+            user_id=current_user.id,
+            fcm_token=payload.fcm_token,
+            device_platform=payload.device_platform,
+        )
+        db.add(device)
+    else:
+        device.user_id = current_user.id
+        device.device_platform = payload.device_platform
+        device.revoked_at = None
+        device.last_seen_at = now
+    await db.commit()
+    return {"message": "Device registered for notifications."}
+
+
+@router.delete("/notifications/device-token")
+async def revoke_device_token(
+    payload: DeviceTokenRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(UserDeviceToken).where(
+        UserDeviceToken.fcm_token == payload.fcm_token,
+        UserDeviceToken.user_id == current_user.id,
+    ))
+    device = result.scalar_one_or_none()
+    if device and device.revoked_at is None:
+        device.revoked_at = datetime.now(timezone.utc)
+        await db.commit()
+    return {"message": "Device notifications disabled."}
 
 
 @router.get("/notifications")
@@ -47,7 +98,6 @@ async def mark_notification_read(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    from datetime import datetime, timezone
     result = await db.execute(
         select(Notification).where(
             Notification.id == notification_id,

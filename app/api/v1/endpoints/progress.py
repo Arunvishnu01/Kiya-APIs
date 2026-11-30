@@ -66,13 +66,25 @@ async def add_weight_entry(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    entry = WeightLogEntry(
-        user_id=current_user.id,
-        weight_kg=Decimal(str(payload.weight_kg)),
-        measured_on=payload.measured_on,
-        recorded_at=datetime.now(timezone.utc),
+    result = await db.execute(
+        select(WeightLogEntry).where(
+            WeightLogEntry.user_id == current_user.id,
+            WeightLogEntry.measured_on == payload.measured_on,
+        )
     )
-    db.add(entry)
+    entry = result.scalar_one_or_none()
+    if entry is None:
+        entry = WeightLogEntry(
+            user_id=current_user.id,
+            weight_kg=Decimal(str(payload.weight_kg)),
+            measured_on=payload.measured_on,
+            recorded_at=datetime.now(timezone.utc),
+        )
+        db.add(entry)
+    else:
+        # A user has one weight record per day; repeated saves replace that day's value.
+        entry.weight_kg = Decimal(str(payload.weight_kg))
+        entry.recorded_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(entry)
     return WeightLogResponse(

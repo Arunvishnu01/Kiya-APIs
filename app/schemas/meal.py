@@ -31,6 +31,7 @@ class MealSubmissionResponse(BaseModel):
     scheduled_meal_id: uuid.UUID
     status: str
     revision_no: int
+    description: Optional[str] = None
     submitted_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     created_at: datetime

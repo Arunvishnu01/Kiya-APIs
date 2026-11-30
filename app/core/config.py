@@ -1,5 +1,5 @@
 import json
-from typing import List, Union
+from typing import List, Optional, Union
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     WHATSAPP_BUSINESS_PHONE: str = "916383929149"
     APP_ENV: str = "development"
+    FIREBASE_SERVICE_ACCOUNT_FILE: Optional[str] = None
 
     BACKEND_CORS_ORIGINS: List[str] = [
         "http://localhost:3000",

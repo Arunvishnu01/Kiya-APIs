@@ -73,6 +73,7 @@ services:
       - DATABASE_URL=postgresql+asyncpg://kiya_user:kiya_pass@postgres:5432/kiya_db
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=your-super-secret-key-change-in-production
+      - FIREBASE_SERVICE_ACCOUNT_FILE=${FIREBASE_SERVICE_ACCOUNT_FILE:-/app/firebase-service-account.json}
     depends_on:
       postgres:
         condition: service_healthy
@@ -92,6 +93,7 @@ services:
       - DATABASE_URL=postgresql+asyncpg://kiya_user:kiya_pass@postgres:5432/kiya_db
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=your-super-secret-key-change-in-production
+      - FIREBASE_SERVICE_ACCOUNT_FILE=${FIREBASE_SERVICE_ACCOUNT_FILE:-/app/firebase-service-account.json}
     depends_on:
       redis:
         condition: service_healthy

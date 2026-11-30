@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
+from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.api.dependencies import get_admin_user
@@ -28,8 +29,9 @@ async def admin_dashboard(
 
     # Recent pending submissions
     recent_result = await db.execute(
-        select(MealSubmission, ScheduledMeal, UserProfile).join(
-            ScheduledMeal, MealSubmission.scheduled_meal_id == ScheduledMeal.id
+        select(MealSubmission, UserProfile).options(
+            selectinload(MealSubmission.scheduled_meal).selectinload(ScheduledMeal.template_item),
+            selectinload(MealSubmission.photos),
         ).join(
             UserProfile, MealSubmission.user_id == UserProfile.user_id
         ).where(
@@ -45,9 +47,16 @@ async def admin_dashboard(
                 "id": str(s.id),
                 "user_name": p.full_name,
                 "submitted_at": s.submitted_at,
+                "description": s.description,
+                "meal_type": s.meal_type or (s.scheduled_meal.template_item.meal_type if s.scheduled_meal else "meal"),
+                "meal_title": s.meal_title or (s.scheduled_meal.template_item.title if s.scheduled_meal else "Meal"),
+                "photos": [
+                    {"url": f"/uploads/{photo.object_key}", "content_type": photo.content_type}
+                    for photo in s.photos
+                ],
                 "status": s.status,
             }
-            for s, sm, p in recent
+            for s, p in recent
         ],
     }
 
@@ -63,7 +72,11 @@ async def list_meal_submissions(
     """Admin review queue — paginated submissions by status."""
     offset = (page - 1) * limit
     result = await db.execute(
-        select(MealSubmission, UserProfile).join(
+        select(MealSubmission, UserProfile).options(
+            selectinload(MealSubmission.scheduled_meal).selectinload(ScheduledMeal.template_item),
+            selectinload(MealSubmission.photos),
+            selectinload(MealSubmission.review),
+        ).join(
             UserProfile, MealSubmission.user_id == UserProfile.user_id
         ).where(
             MealSubmission.status == submission_status
@@ -79,11 +92,56 @@ async def list_meal_submissions(
                 "status": s.status,
                 "revision_no": s.revision_no,
                 "submitted_at": s.submitted_at,
+                "meal_type": s.meal_type or (s.scheduled_meal.template_item.meal_type if s.scheduled_meal else "meal"),
+                "meal_title": s.meal_title or (s.scheduled_meal.template_item.title if s.scheduled_meal else "Meal"),
+                "meal_date": (s.meal_date or (s.scheduled_meal.scheduled_date if s.scheduled_meal else None)),
+                "description": s.description,
+                "photos": [
+                    {"url": f"/uploads/{photo.object_key}", "content_type": photo.content_type}
+                    for photo in s.photos
+                ],
             }
             for s, p in rows
         ],
         "page": page,
         "limit": limit,
+    }
+
+
+@router.get("/meal-submissions/{submission_id}")
+async def get_meal_submission(
+    submission_id: str,
+    current_admin: User = Depends(get_admin_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(MealSubmission, UserProfile).options(
+        selectinload(MealSubmission.scheduled_meal).selectinload(ScheduledMeal.template_item),
+        selectinload(MealSubmission.photos),
+        selectinload(MealSubmission.review),
+    ).join(
+        UserProfile, MealSubmission.user_id == UserProfile.user_id
+    ).where(MealSubmission.id == submission_id))
+    row = result.first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Submission not found.")
+    submission, profile = row
+    scheduled = submission.scheduled_meal
+    item = scheduled.template_item if scheduled else None
+    return {
+        "id": str(submission.id), "user_name": profile.full_name,
+        "user_id": str(submission.user_id), "status": submission.status,
+        "meal_type": submission.meal_type or (item.meal_type if item else "meal"),
+        "meal_title": submission.meal_title or (item.title if item else "Meal"),
+        "meal_date": (submission.meal_date or (scheduled.scheduled_date if scheduled else None)),
+        "description": submission.description,
+        "photos": [
+            {"url": f"/uploads/{photo.object_key}", "content_type": photo.content_type}
+            for photo in submission.photos
+        ],
+        "review": {
+            "decision": submission.review.decision,
+            "comment": submission.review.comment,
+        } if submission.review else None,
     }
 
 
@@ -128,16 +186,16 @@ async def review_meal_submission(
         # Update scheduled meal
         meal_result = await db.execute(
             select(ScheduledMeal).where(ScheduledMeal.id == submission.scheduled_meal_id)
-        )
-        meal = meal_result.scalar_one_or_none()
+        ) if submission.scheduled_meal_id else None
+        meal = meal_result.scalar_one_or_none() if meal_result else None
         if meal:
             meal.status = "COMPLETED"
     else:
         submission.status = "CHANGES_REQUESTED"
         meal_result = await db.execute(
             select(ScheduledMeal).where(ScheduledMeal.id == submission.scheduled_meal_id)
-        )
-        meal = meal_result.scalar_one_or_none()
+        ) if submission.scheduled_meal_id else None
+        meal = meal_result.scalar_one_or_none() if meal_result else None
         if meal:
             meal.status = "CHANGES_REQUESTED"
 

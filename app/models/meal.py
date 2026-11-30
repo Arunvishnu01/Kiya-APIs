@@ -229,12 +229,15 @@ class MealSubmission(Base):
         primary_key=True,
         default=uuid.uuid4,
     )
-    scheduled_meal_id: Mapped[uuid.UUID] = mapped_column(
+    scheduled_meal_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("scheduled_meals.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
+    meal_type: Mapped[Optional[str]] = mapped_column(String(25), nullable=True)
+    meal_title: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    meal_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True, index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -251,6 +254,7 @@ class MealSubmission(Base):
         default="DRAFT",
         nullable=False,
     )
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     submitted_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
@@ -273,7 +277,7 @@ class MealSubmission(Base):
     )
 
     # Relationships
-    scheduled_meal: Mapped["ScheduledMeal"] = relationship(
+    scheduled_meal: Mapped[Optional["ScheduledMeal"]] = relationship(
         "ScheduledMeal",
         back_populates="submissions",
     )
