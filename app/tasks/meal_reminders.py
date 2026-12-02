@@ -1,16 +1,16 @@
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from celery import shared_task
 from sqlalchemy import select, or_
 
-from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.meal import MealPlanAssignment, MealSubmission, MealTemplateItem, ScheduledMeal
 from app.models.notification import Notification
-from app.models.user import NotificationPreference, UserDeviceToken
+from app.models.user import NotificationPreference
+from app.services.push_notifications import deliver_user_notification
 
 logger = logging.getLogger(__name__)
 LOCAL_TZ = ZoneInfo("Asia/Kolkata")
@@ -23,49 +23,6 @@ MEAL_REMINDER_TIMES = {
 }
 
 
-def _firebase_messaging():
-    try:
-        import firebase_admin
-        from firebase_admin import credentials, messaging
-    except ImportError:
-        logger.error("firebase-admin is not installed; meal reminders cannot be pushed")
-        return None
-
-    try:
-        firebase_admin.get_app()
-    except ValueError:
-        try:
-            credential = (
-                credentials.Certificate(settings.FIREBASE_SERVICE_ACCOUNT_FILE)
-                if settings.FIREBASE_SERVICE_ACCOUNT_FILE
-                else credentials.ApplicationDefault()
-            )
-            firebase_admin.initialize_app(credential)
-        except Exception:
-            logger.exception("Firebase Admin is not configured; reminders will be stored in-app only")
-            return None
-    return messaging
-
-
-def _send_fcm(messaging, tokens: list[str], title: str, body: str, data: dict[str, str]):
-    response = messaging.send_each_for_multicast(
-        messaging.MulticastMessage(
-            tokens=tokens,
-            notification=messaging.Notification(title=title, body=body),
-            data=data,
-        )
-    )
-    invalid_tokens = []
-    for token, result in zip(tokens, response.responses):
-        code = getattr(result.exception, "code", "") if result.exception else ""
-        if not result.success and code.endswith((
-            "registration-token-not-registered",
-            "invalid-registration-token",
-        )):
-            invalid_tokens.append(token)
-    return response.success_count, invalid_tokens
-
-
 async def _send_due_reminders() -> int:
     local_now = datetime.now(LOCAL_TZ)
     current_minute = local_now.hour * 60 + local_now.minute
@@ -76,7 +33,6 @@ async def _send_due_reminders() -> int:
     if not meal_types:
         return 0
 
-    messaging = _firebase_messaging()
     async with AsyncSessionLocal() as db:
         result = await db.execute(
             select(ScheduledMeal, MealPlanAssignment, MealTemplateItem).join(
@@ -132,39 +88,9 @@ async def _send_due_reminders() -> int:
             )
             db.add(notification)
             await db.flush()
-
-            token_result = await db.execute(select(UserDeviceToken).where(
-                UserDeviceToken.user_id == assignment.user_id,
-                UserDeviceToken.revoked_at.is_(None),
-            ))
-            devices = token_result.scalars().all()
-            if not devices:
-                notification.delivery_status = "NO_DEVICE"
-                continue
-            if messaging is None:
-                # Keep the database notification available for the in-app inbox.
-                notification.delivery_status = "PENDING"
-                continue
-
-            tokens = [device.fcm_token for device in devices]
-            try:
-                success_count, invalid_tokens = await asyncio.to_thread(
-                    _send_fcm,
-                    messaging,
-                    tokens,
-                    title,
-                    body,
-                    {"type": "MEAL_REMINDER", "scheduled_meal_id": str(scheduled.id)},
-                )
-                notification.delivery_status = "SENT" if success_count else "FAILED"
-                sent_count += success_count
-                if invalid_tokens:
-                    for device in devices:
-                        if device.fcm_token in invalid_tokens:
-                            device.revoked_at = datetime.now(timezone.utc)
-            except Exception:
-                notification.delivery_status = "FAILED"
-                logger.exception("Failed to send meal reminder for scheduled meal %s", scheduled.id)
+            delivery_status = await deliver_user_notification(db, notification)
+            if delivery_status == "SENT":
+                sent_count += 1
 
         await db.commit()
         return sent_count

@@ -175,6 +175,10 @@ class UserProfile(Base):
         Text,
         nullable=True,
     )
+    avatar_style: Mapped[Optional[str]] = mapped_column(
+        String(20),
+        nullable=True,
+    )
     onboarding_completed_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

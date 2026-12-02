@@ -8,6 +8,7 @@ from app.core.database import get_db
 from app.api.dependencies import get_current_user
 from app.models.user import User, UserProfile, UserGoal, NotificationPreference
 from app.schemas.user import (
+    AvatarStyleRequest,
     UserProfileRequest,
     UserProfileResponse,
     GoalRequest,
@@ -16,6 +17,27 @@ from app.schemas.user import (
 )
 
 router = APIRouter()
+
+
+@router.put("/me/avatar")
+async def update_avatar_style(
+    payload: AvatarStyleRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(UserProfile).where(UserProfile.user_id == current_user.id)
+    )
+    profile = result.scalar_one_or_none()
+    if not profile:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Complete your profile before choosing an avatar.",
+        )
+    if payload.avatar_style is not None:
+        profile.avatar_style = payload.avatar_style
+    await db.commit()
+    return {"avatar_style": profile.avatar_style}
 
 
 @router.get("/me", response_model=MeResponse)
@@ -37,6 +59,7 @@ async def get_me(
         full_name=profile.full_name if profile else "User",
         onboarding_completed=profile.onboarding_completed_at is not None if profile else False,
         avatar_object_key=profile.avatar_object_key if profile else None,
+        avatar_style=profile.avatar_style if profile else None,
     )
 
 
@@ -61,6 +84,7 @@ async def update_profile(
     profile.height_cm = payload.height_cm
     profile.timezone = payload.timezone or "Asia/Kolkata"
     profile.activity_preference = payload.activity_preference
+    profile.avatar_style = payload.avatar_style
 
     # Mark onboarding complete when profile is first saved
     if profile.onboarding_completed_at is None:
@@ -76,6 +100,7 @@ async def update_profile(
         height_cm=float(profile.height_cm) if profile.height_cm else None,
         timezone=profile.timezone,
         activity_preference=profile.activity_preference,
+        avatar_style=profile.avatar_style,
         onboarding_completed=profile.onboarding_completed_at is not None,
     )
 

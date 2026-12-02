@@ -9,6 +9,9 @@ The API, Celery worker, and Celery scheduler must all be running. With Docker Co
 docker compose up --build -d
 ```
 
+When an admin approves a meal or requests changes, the backend also saves an in-app
+notification and sends an FCM push to that user's registered devices.
+
 Configure Firebase in both apps before expecting device push delivery:
 
 1. Add the Firebase Android app config to `Kiya_Mobile/android/app/google-services.json`.

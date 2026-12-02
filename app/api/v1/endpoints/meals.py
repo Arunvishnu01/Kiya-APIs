@@ -2,7 +2,8 @@ from datetime import date, datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Body
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
+from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.api.dependencies import get_current_user
@@ -11,31 +12,26 @@ from app.models.meal import (
     MealPlanAssignment, MealPlanTemplate, MealTemplateItem,
     ScheduledMeal, MealSubmission, MealSubmissionPhoto, MealReview
 )
-from app.schemas.meal import MealSubmitRequest, MealReviewRequest
+from app.schemas.meal import (
+    DailyMealSubmissionCreate,
+    MealSubmitRequest,
+    MealReviewRequest,
+)
 
 router = APIRouter()
 
 
 @router.post("/daily-meal-submissions", status_code=status.HTTP_201_CREATED)
 async def create_daily_meal_submission(
-    payload: dict = Body(...),
+    payload: DailyMealSubmissionCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Create a user-entered daily meal draft for admin review."""
-    meal_type = str(payload.get("meal_type", "")).strip().lower()
-    title = str(payload.get("title", "")).strip()
-    description = str(payload.get("description", "")).strip() or None
-    if meal_type not in {"breakfast", "lunch", "dinner", "snacks"}:
-        raise HTTPException(status_code=422, detail="Choose breakfast, lunch, dinner, or snacks.")
-    if not title:
-        raise HTTPException(status_code=422, detail="Meal name is required.")
-    if len(title) > 150:
-        raise HTTPException(status_code=422, detail="Meal name must be 150 characters or fewer.")
-    try:
-        meal_date = date.fromisoformat(payload.get("meal_date", date.today().isoformat()))
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=422, detail="Meal date must use YYYY-MM-DD format.")
+    meal_type = payload.meal_type
+    title = payload.title
+    description = payload.description
+    meal_date = payload.meal_date
     result = await db.execute(select(MealSubmission).where(
         MealSubmission.user_id == current_user.id,
         MealSubmission.scheduled_meal_id.is_(None),
@@ -81,7 +77,7 @@ async def list_daily_meal_submissions(
         MealSubmission.user_id == current_user.id,
         MealSubmission.scheduled_meal_id.is_(None),
         MealSubmission.meal_date == meal_date,
-    ).order_by(MealSubmission.created_at.desc()))
+    ).order_by(MealSubmission.created_at.asc()))
     return {"submissions": [
         {
             "id": str(s.id), "title": s.meal_title, "meal_type": s.meal_type,
@@ -92,6 +88,68 @@ async def list_daily_meal_submissions(
         }
         for s in result.scalars().all()
     ]}
+
+
+@router.get("/meal-history")
+async def get_meal_history(
+    page: int = Query(1, ge=1),
+    limit: int = Query(30, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return this user's meal submissions across all dates, newest first."""
+    history_date = func.coalesce(
+        MealSubmission.meal_date,
+        ScheduledMeal.scheduled_date,
+        func.date(MealSubmission.created_at),
+    )
+    count_result = await db.execute(
+        select(func.count(MealSubmission.id)).where(
+            MealSubmission.user_id == current_user.id,
+        )
+    )
+    total = int(count_result.scalar() or 0)
+
+    result = await db.execute(
+        select(MealSubmission, ScheduledMeal, MealTemplateItem)
+        .outerjoin(ScheduledMeal, MealSubmission.scheduled_meal_id == ScheduledMeal.id)
+        .outerjoin(MealTemplateItem, ScheduledMeal.meal_template_item_id == MealTemplateItem.id)
+        .options(
+            selectinload(MealSubmission.photos),
+            selectinload(MealSubmission.review),
+        )
+        .where(MealSubmission.user_id == current_user.id)
+        .order_by(history_date.desc(), MealSubmission.created_at.desc())
+        .offset((page - 1) * limit)
+        .limit(limit)
+    )
+    rows = result.all()
+    return {
+        "meals": [
+            {
+                "id": str(submission.id),
+                "date": (
+                    submission.meal_date
+                    or (scheduled.scheduled_date if scheduled else None)
+                    or submission.created_at.date()
+                ).isoformat(),
+                "title": submission.meal_title or (template_item.title if template_item else "Meal"),
+                "meal_type": submission.meal_type or (template_item.meal_type if template_item else "meal"),
+                "status": submission.status,
+                "description": submission.description,
+                "photos": [
+                    {"url": f"/uploads/{photo.object_key}", "content_type": photo.content_type}
+                    for photo in submission.photos
+                ],
+                "review_comment": submission.review.comment if submission.review else None,
+            }
+            for submission, scheduled, template_item in rows
+        ],
+        "total": total,
+        "page": page,
+        "limit": limit,
+        "has_more": page * limit < total,
+    }
 
 @router.post("/meal-submissions/{submission_id}/photos", status_code=201)
 async def upload_meal_photo(
@@ -109,6 +167,13 @@ async def upload_meal_photo(
     submission = result.scalar_one_or_none()
     if not submission:
         raise HTTPException(status_code=404, detail="Draft submission not found.")
+    photo_count_result = await db.execute(
+        select(func.count(MealSubmissionPhoto.id)).where(
+            MealSubmissionPhoto.submission_id == submission.id
+        )
+    )
+    if int(photo_count_result.scalar() or 0) >= 5:
+        raise HTTPException(status_code=422, detail="A meal can have at most 5 photos.")
     content_type = photo.content_type or ""
     if not content_type.startswith("image/"):
         raise HTTPException(status_code=415, detail="Please upload an image.")
@@ -336,7 +401,12 @@ async def submit_for_review(
     ))
     if not photo_result.scalars().first():
         raise HTTPException(status_code=422, detail="Add a meal photo before submitting.")
-    submission.description = (payload.get("description") or "").strip() or None
+    description = payload.get("description")
+    if description is not None and not isinstance(description, str):
+        raise HTTPException(status_code=422, detail="Description must be text.")
+    if description and len(description) > 2000:
+        raise HTTPException(status_code=422, detail="Description must be 2000 characters or fewer.")
+    submission.description = description.strip() or None if description else None
 
     submission.status = "PENDING_REVIEW"
     submission.submitted_at = datetime.now(timezone.utc)

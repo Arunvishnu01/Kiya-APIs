@@ -11,6 +11,16 @@ class UserProfileRequest(BaseModel):
     timezone: str = Field(default="Asia/Kolkata", max_length=64)
     activity_preference: Optional[str] = Field(default=None, max_length=30)
     avatar_object_key: Optional[str] = None
+    avatar_style: Optional[str] = Field(
+        default=None,
+        pattern="^(male|female|gym_freak|health_glasses|yoga|runner|nutrition)$",
+    )
+
+
+class AvatarStyleRequest(BaseModel):
+    avatar_style: str = Field(
+        pattern="^(male|female|gym_freak|health_glasses|yoga|runner|nutrition)$"
+    )
 
 
 class MeResponse(BaseModel):
@@ -21,6 +31,7 @@ class MeResponse(BaseModel):
     full_name: str
     onboarding_completed: bool = False
     avatar_object_key: Optional[str] = None
+    avatar_style: Optional[str] = None
 
 
 class UserProfileResponse(BaseModel):
@@ -32,6 +43,7 @@ class UserProfileResponse(BaseModel):
     height_cm: Optional[float] = None
     timezone: str
     activity_preference: Optional[str] = None
+    avatar_style: Optional[str] = None
     onboarding_completed: bool = False
 
 

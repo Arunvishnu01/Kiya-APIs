@@ -30,6 +30,9 @@ async def lifespan(app: FastAPI):
         await conn.execute(text(
             "ALTER TABLE meal_submissions ADD COLUMN IF NOT EXISTS meal_date DATE"
         ))
+        await conn.execute(text(
+            "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS avatar_style VARCHAR(20)"
+        ))
     yield
     # Shutdown
     await engine.dispose()

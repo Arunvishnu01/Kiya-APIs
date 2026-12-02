@@ -53,6 +53,7 @@ services:
       - REFRESH_TOKEN_EXPIRE_DAYS=7
       - WHATSAPP_BUSINESS_PHONE=916383929149
       - APP_ENV=development
+      - FIREBASE_SERVICE_ACCOUNT_FILE=${FIREBASE_SERVICE_ACCOUNT_FILE:-/app/firebase-service-account.json}
       - BACKEND_CORS_ORIGINS=["http://localhost:3000","http://localhost:8081","*"]
     depends_on:
       postgres:
