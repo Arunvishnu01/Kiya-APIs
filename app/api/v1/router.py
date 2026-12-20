@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    health_reports,
     auth,
     profiles,
     dashboard,
@@ -25,3 +26,5 @@ api_router.include_router(progress.router, prefix="/progress", tags=["Progress"]
 api_router.include_router(notifications.router, tags=["Notifications"])
 api_router.include_router(plans.router, tags=["Plans"])
 api_router.include_router(admin.router, prefix="/admin", tags=["Admin"])
+
+api_router.include_router(health_reports.router, tags=["Health reports"])
